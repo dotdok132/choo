@@ -246,22 +246,78 @@ describe('Choo engine rules', () => {
   });
 
   it('supports non-8x8 board dimensions cleanly', () => {
-    const state = createInitialState(6, 6);
-    expect(state.rows).toBe(6);
-    expect(state.cols).toBe(6);
-    expect(getAllLegalMoves(state).length).toBeGreaterThan(0);
-    // Exactly one king per side
-    let wk = 0;
-    let bk = 0;
-    for (const row of state.board) {
-      for (const cell of row) {
-        if (cell?.type === 'k') {
-          if (cell.color === 'w') wk++;
-          else bk++;
+    const sizes: [number, number][] = [
+      [4, 4],
+      [5, 5],
+      [6, 6],
+      [8, 8],
+      [10, 10],
+      [12, 12],
+      [6, 10],
+      [10, 6],
+    ];
+
+    for (const [rows, cols] of sizes) {
+      const state = createInitialState(rows, cols);
+      expect(state.rows).toBe(rows);
+      expect(state.cols).toBe(cols);
+      expect(getAllLegalMoves(state).length).toBeGreaterThan(0);
+
+      // Rooks on all four corners
+      expect(state.board[0][0]?.type).toBe('r');
+      expect(state.board[0][cols - 1]?.type).toBe('r');
+      expect(state.board[rows - 1][0]?.type).toBe('r');
+      expect(state.board[rows - 1][cols - 1]?.type).toBe('r');
+
+      // Exactly one king per side and zero pieces suffocated at start
+      let wk = 0;
+      let bk = 0;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const cell = state.board[r][c];
+          if (cell?.type === 'k') {
+            if (cell.color === 'w') wk++;
+            else bk++;
+          }
+          const info = getLibertyInfo(state.board, r, c);
+          if (info) {
+            expect(info.isSuffocated).toBe(false);
+          }
         }
       }
+      expect(wk).toBe(1);
+      expect(bk).toBe(1);
     }
-    expect(wk).toBe(1);
-    expect(bk).toBe(1);
+
+    // Castling on narrow (5x5) board
+    const s5 = createInitialState(5, 5);
+    const b5 = s5.board.map((r) => r.map((c) => (c ? { ...c } : null)));
+    b5[4][1] = null;
+    b5[4][3] = null;
+    const narrow = createStateFromBoard(b5, 'w');
+    const narrowKingMoves = getLegalMovesForSquare(narrow, 4, 2);
+    const nKs = narrowKingMoves.find((m) => m.castling === 'kingside');
+    const nQs = narrowKingMoves.find((m) => m.castling === 'queenside');
+    expect(nKs).toBeDefined();
+    expect(nQs).toBeDefined();
+    const afterNKs = applyMove(narrow, nKs!);
+    expect(afterNKs.board[4][3]?.type).toBe('k');
+    expect(afterNKs.board[4][2]?.type).toBe('r');
+
+    // Castling on wide (10x10) board
+    const s10 = createInitialState(10, 10);
+    const b10 = s10.board.map((r) => r.map((c) => (c ? { ...c } : null)));
+    for (const col of [1, 2, 3, 4, 6, 7, 8]) {
+      b10[9][col] = null;
+    }
+    const wide = createStateFromBoard(b10, 'w');
+    const wideKingMoves = getLegalMovesForSquare(wide, 9, 5);
+    const wKs = wideKingMoves.find((m) => m.castling === 'kingside');
+    const wQs = wideKingMoves.find((m) => m.castling === 'queenside');
+    expect(wKs).toBeDefined();
+    expect(wQs).toBeDefined();
+    const afterWQs = applyMove(wide, wQs!);
+    expect(afterWQs.board[9][3]?.type).toBe('k');
+    expect(afterWQs.board[9][4]?.type).toBe('r');
   });
 });

@@ -134,7 +134,7 @@ body {
 
 /* Board */
 .board-frame {
-  inline-size: min(100%, 640px);
+  inline-size: min(100%, 640px, max(260px, calc(74dvb * var(--board-cols, 8) / var(--board-rows, 8))));
   margin-inline: auto;
   padding: clamp(8px, 1.8vw, 14px);
   background: linear-gradient(145deg, var(--wood-frame) 0%, var(--wood-frame-dark) 100%);
@@ -147,7 +147,7 @@ body {
 .board-grid {
   display: grid;
   inline-size: 100%;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: var(--board-cols, 8) / var(--board-rows, 8);
   border: 2px solid #2b190c;
   background: #2b190c;
 }
@@ -312,6 +312,34 @@ body {
   border: 2px dashed #92400e;
 }
 
+/* Compact density for 10+ rows or cols */
+.board-grid[data-density='compact'] .coord {
+  font-size: clamp(0.46rem, 1vw, 0.62rem);
+}
+
+.board-grid[data-density='compact'] .coord--rank {
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+}
+
+.board-grid[data-density='compact'] .coord--file {
+  inset-block-end: 1px;
+  inset-inline-end: 2px;
+}
+
+.board-grid[data-density='compact'] .liberty-badge {
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  min-inline-size: clamp(12px, 2vw, 16px);
+  block-size: clamp(12px, 2vw, 16px);
+  font-size: clamp(0.5rem, 1vw, 0.62rem);
+  padding-inline: 2px;
+}
+
+.board-grid[data-density='compact'] .move-hint--capture {
+  border-width: clamp(2px, 0.45vw, 4px);
+}
+
 /* Captured pieces panel */
 .captured-panel {
   inline-size: min(100%, 640px);
@@ -423,6 +451,61 @@ body {
 .seg-btn.is-active {
   background: var(--accent);
   color: #fffaf0;
+}
+
+.segmented--sizes .seg-btn {
+  padding: 0.42rem 0.2rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.custom-size-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-block-start: 0.25rem;
+  padding: 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.custom-size-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.custom-size-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.custom-size-field label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.size-select {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  min-block-size: 40px;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: #fffcf6;
+  color: var(--ink-primary);
+}
+
+.size-select:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.custom-size-apply {
+  inline-size: 100%;
 }
 
 .toggle-row {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   applyMove,
   chooseBotMove,
@@ -19,6 +19,24 @@ import { PromotionDialog } from './components/PromotionDialog';
 import { RulesDialog } from './components/RulesDialog';
 
 type GameMode = 'bot' | 'local';
+
+interface BoardSize {
+  rows: number;
+  cols: number;
+}
+
+const BOARD_PRESETS: readonly { label: string; rows: number; cols: number }[] = [
+  { label: '6×6', rows: 6, cols: 6 },
+  { label: '8×8', rows: 8, cols: 8 },
+  { label: '10×10', rows: 10, cols: 10 },
+  { label: '12×12', rows: 12, cols: 12 },
+];
+
+const DIMENSION_OPTIONS = [5, 6, 7, 8, 9, 10, 11, 12] as const;
+
+function clampDimension(value: number): number {
+  return Math.min(12, Math.max(5, Math.round(value)));
+}
 
 const PIECE_ORDER: Record<PieceType, number> = {
   q: 0,
@@ -46,6 +64,10 @@ function getStatusText(state: GameState, botThinking: boolean, mode: GameMode, p
 }
 
 export function App() {
+  const [boardSize, setBoardSize] = useState<BoardSize>({ rows: 8, cols: 8 });
+  const [customSizeOpen, setCustomSizeOpen] = useState(false);
+  const [draftCols, setDraftCols] = useState(8);
+  const [draftRows, setDraftRows] = useState(8);
   const [history, setHistory] = useState<GameState[]>(() => [createInitialState(8, 8)]);
   const [mode, setMode] = useState<GameMode>('bot');
   const [playerColor, setPlayerColor] = useState<Color>('w');
@@ -129,28 +151,47 @@ export function App() {
   }, [currentState.moveHistory.length]);
 
   const resetGame = useCallback(
-    (nextFlip?: boolean) => {
+    (options?: { flip?: boolean; size?: BoardSize }) => {
       clearBotTimer();
-      setHistory([createInitialState(8, 8)]);
+      const target = options?.size ?? boardSize;
+      setHistory([createInitialState(target.rows, target.cols)]);
       setSelected(null);
       setPendingPromotion(null);
-      if (typeof nextFlip === 'boolean') {
-        setFlipped(nextFlip);
+      if (typeof options?.flip === 'boolean') {
+        setFlipped(options.flip);
       }
     },
-    [clearBotTimer],
+    [clearBotTimer, boardSize],
   );
+
+  const handlePresetSize = (rows: number, cols: number) => {
+    setBoardSize({ rows, cols });
+    setDraftCols(cols);
+    setDraftRows(rows);
+    setCustomSizeOpen(false);
+    resetGame({ size: { rows, cols } });
+  };
+
+  const handleCustomSizeSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cols = clampDimension(draftCols);
+    const rows = clampDimension(draftRows);
+    setDraftCols(cols);
+    setDraftRows(rows);
+    setBoardSize({ rows, cols });
+    resetGame({ size: { rows, cols } });
+  };
 
   const handleModeChange = (nextMode: GameMode) => {
     if (nextMode === mode) return;
     setMode(nextMode);
-    resetGame(nextMode === 'bot' ? playerColor === 'b' : false);
+    resetGame({ flip: nextMode === 'bot' ? playerColor === 'b' : false });
   };
 
   const handleColorChange = (nextColor: Color) => {
     if (nextColor === playerColor) return;
     setPlayerColor(nextColor);
-    resetGame(nextColor === 'b');
+    resetGame({ flip: nextColor === 'b' });
   };
 
   const handleUndo = () => {
@@ -226,12 +267,18 @@ export function App() {
   const capturedWhite = useMemo(() => sortCaptured(currentState.captured.w), [currentState.captured.w]);
   const capturedBlack = useMemo(() => sortCaptured(currentState.captured.b), [currentState.captured.b]);
 
+  const isPresetSize = BOARD_PRESETS.some(
+    (preset) => preset.rows === boardSize.rows && preset.cols === boardSize.cols,
+  );
+
   return (
     <div className="app-shell">
       <header className="app-header">
         <div className="brand">
           <h1 className="brand-title">Choo</h1>
-          <span className="brand-tagline">Шахматы + Го</span>
+          <span className="brand-tagline">
+            Шахматы + Го · {currentState.cols}×{currentState.rows}
+          </span>
         </div>
         <button
           type="button"
@@ -312,6 +359,83 @@ export function App() {
                   Вдвоём
                 </button>
               </div>
+            </div>
+
+            <div className="control-group">
+              <span className="control-label">Размер доски</span>
+              <div className="segmented segmented--sizes">
+                {BOARD_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className={`seg-btn ${
+                      !customSizeOpen &&
+                      boardSize.rows === preset.rows &&
+                      boardSize.cols === preset.cols
+                        ? 'is-active'
+                        : ''
+                    }`}
+                    onClick={() => handlePresetSize(preset.rows, preset.cols)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`seg-btn ${customSizeOpen || !isPresetSize ? 'is-active' : ''}`}
+                  aria-expanded={customSizeOpen}
+                  aria-controls="custom-board-size-form"
+                  onClick={() => setCustomSizeOpen((open) => !open)}
+                >
+                  Свой
+                </button>
+              </div>
+
+              {customSizeOpen && (
+                <form
+                  id="custom-board-size-form"
+                  className="custom-size-form"
+                  onSubmit={handleCustomSizeSubmit}
+                >
+                  <div className="custom-size-fields">
+                    <div className="custom-size-field">
+                      <label htmlFor="board-cols">Ширина</label>
+                      <select
+                        id="board-cols"
+                        name="cols"
+                        className="size-select"
+                        value={draftCols}
+                        onChange={(e) => setDraftCols(Number(e.target.value))}
+                      >
+                        {DIMENSION_OPTIONS.map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="custom-size-field">
+                      <label htmlFor="board-rows">Высота</label>
+                      <select
+                        id="board-rows"
+                        name="rows"
+                        className="size-select"
+                        value={draftRows}
+                        onChange={(e) => setDraftRows(Number(e.target.value))}
+                      >
+                        {DIMENSION_OPTIONS.map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <button type="submit" className="btn btn--secondary custom-size-apply">
+                    Применить
+                  </button>
+                </form>
+              )}
             </div>
 
             {mode === 'bot' && (

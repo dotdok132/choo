@@ -61,40 +61,63 @@ export function createEmptyBoard(rows: number, cols: number): Board {
   return Array.from({ length: rows }, () => Array.from({ length: cols }, () => null));
 }
 
+const BACK_RANK_PRESETS: Record<number, readonly PieceType[]> = {
+  4: ['r', 'n', 'k', 'r'],
+  5: ['r', 'n', 'k', 'n', 'r'],
+  6: ['r', 'n', 'q', 'k', 'n', 'r'],
+  7: ['r', 'n', 'q', 'k', 'b', 'n', 'r'],
+  8: ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'],
+  9: ['r', 'n', 'b', 'q', 'k', 'q', 'b', 'n', 'r'],
+  10: ['r', 'n', 'b', 'n', 'q', 'k', 'n', 'b', 'n', 'r'],
+  11: ['r', 'n', 'b', 'n', 'q', 'k', 'q', 'n', 'b', 'n', 'r'],
+  12: ['r', 'n', 'b', 'n', 'b', 'q', 'k', 'b', 'n', 'b', 'n', 'r'],
+};
+
 function backRankLayout(cols: number): PieceType[] {
-  if (cols === 8) {
-    return ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
+  const preset = BACK_RANK_PRESETS[cols];
+  if (preset) {
+    return [...preset];
   }
   const layout: PieceType[] = [];
   const kingCol = Math.floor(cols / 2);
-  const pattern: PieceType[] = ['r', 'n', 'b', 'q'];
+  const isOdd = cols % 2 === 1;
   for (let c = 0; c < cols; c++) {
     if (c === kingCol) {
       layout.push('k');
     } else if (c === 0 || c === cols - 1) {
       layout.push('r');
-    } else if (cols >= 6 && c === kingCol - 1) {
+    } else if (c === kingCol - 1 || (isOdd && c === kingCol + 1)) {
       layout.push('q');
     } else {
       const dist = Math.min(c, cols - 1 - c);
-      layout.push(pattern[dist % pattern.length]);
+      layout.push(dist % 2 === 1 ? 'n' : 'b');
     }
   }
   return layout;
 }
 
 export function createInitialState(rows = 8, cols = 8): GameState {
-  if (rows < 4 || cols < 4) {
-    throw new Error(`Board dimensions must be at least 4x4 (got ${rows}x${cols})`);
+  if (
+    !Number.isInteger(rows) ||
+    !Number.isInteger(cols) ||
+    rows < 4 ||
+    cols < 4 ||
+    rows > 26 ||
+    cols > 26
+  ) {
+    throw new Error(`Board dimensions must be integers between 4 and 26 (got ${rows}x${cols})`);
   }
 
   const board = createEmptyBoard(rows, cols);
   const backRank = backRankLayout(cols);
+  const includePawns = rows >= 5;
 
   for (let c = 0; c < cols; c++) {
     board[0][c] = { color: 'b', type: backRank[c], hasMoved: false };
-    board[1][c] = { color: 'b', type: 'p', hasMoved: false };
-    board[rows - 2][c] = { color: 'w', type: 'p', hasMoved: false };
+    if (includePawns) {
+      board[1][c] = { color: 'b', type: 'p', hasMoved: false };
+      board[rows - 2][c] = { color: 'w', type: 'p', hasMoved: false };
+    }
     board[rows - 1][c] = { color: 'w', type: backRank[c], hasMoved: false };
   }
 

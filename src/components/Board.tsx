@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import {
   formatCoord,
   getLibertyInfo,
@@ -83,12 +83,17 @@ export function Board({
   const selectedKey = selected ? coordKey(selected) : null;
 
   return (
-    <div className="board-frame">
+    <div
+      className="board-frame"
+      style={{ '--board-cols': state.cols, '--board-rows': state.rows } as CSSProperties}
+    >
       <div
         className="board-grid"
+        data-density={Math.max(state.rows, state.cols) >= 10 ? 'compact' : 'normal'}
         style={{
           gridTemplateColumns: `repeat(${state.cols}, 1fr)`,
           gridTemplateRows: `repeat(${state.rows}, 1fr)`,
+          aspectRatio: `${state.cols} / ${state.rows}`,
         }}
         role="grid"
         aria-label="Шахматная доска Choo"

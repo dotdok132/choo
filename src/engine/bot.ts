@@ -1,8 +1,8 @@
 import {
   applyMoveUnchecked,
   findKing,
-  getAllLegalMoves,
   getLibertyInfo,
+  getPseudoLegalMovesForSquare,
   oppositeColor,
 } from './rules';
 import type { Color, Coord, GameState, Move, PieceType } from './types';
@@ -89,7 +89,8 @@ export function evaluateState(state: GameState, perspective: Color, ply = 0): nu
 
       // Slight central control bonus
       const distCenter = Math.abs(r - centerR) + Math.abs(c - centerC);
-      pieceScore += Math.max(0, 4 - distCenter * 0.6) * 4;
+      const centerRadius = (rows + cols) / 4;
+      pieceScore += Math.max(0, centerRadius - distCenter * 0.6) * 4;
 
       // Pawn advancement bonus
       if (piece.type === 'p') {
@@ -122,32 +123,38 @@ interface ScoredCandidate {
 }
 
 function generateOrderedMoves(state: GameState): ScoredCandidate[] {
-  const legal = getAllLegalMoves(state);
   const enemyKing = findKing(state.board, oppositeColor(state.turn));
   const candidates: ScoredCandidate[] = [];
 
-  for (const move of legal) {
-    const { nextState, ownKingSuffocated, record } = applyMoveUnchecked(state, move);
-    if (ownKingSuffocated) continue;
+  for (let r = 0; r < state.rows; r++) {
+    for (let c = 0; c < state.cols; c++) {
+      const piece = state.board[r][c];
+      if (!piece || piece.color !== state.turn) continue;
+      const pseudo = getPseudoLegalMovesForSquare(state, r, c);
+      for (const move of pseudo) {
+        const { nextState, ownKingSuffocated, record } = applyMoveUnchecked(state, move);
+        if (ownKingSuffocated) continue;
 
-    let orderScore = 0;
-    if (nextState.status === 'white_wins' || nextState.status === 'black_wins') {
-      orderScore += 1000000;
-    }
-    for (const cap of record.enemyCaptures) {
-      orderScore += PIECE_VALUE[cap.type] * 20;
-    }
-    for (const cap of record.selfCaptures) {
-      orderScore -= PIECE_VALUE[cap.type] * 12;
-    }
-    if (move.promotion) {
-      orderScore += PIECE_VALUE[move.promotion] * 5;
-    }
-    if (enemyKing && manhattan(move.to, enemyKing) === 1) {
-      orderScore += 500;
-    }
+        let orderScore = 0;
+        if (nextState.status === 'white_wins' || nextState.status === 'black_wins') {
+          orderScore += 1000000;
+        }
+        for (const cap of record.enemyCaptures) {
+          orderScore += PIECE_VALUE[cap.type] * 20;
+        }
+        for (const cap of record.selfCaptures) {
+          orderScore -= PIECE_VALUE[cap.type] * 12;
+        }
+        if (move.promotion) {
+          orderScore += PIECE_VALUE[move.promotion] * 5;
+        }
+        if (enemyKing && manhattan(move.to, enemyKing) === 1) {
+          orderScore += 500;
+        }
 
-    candidates.push({ move, nextState, orderScore });
+        candidates.push({ move, nextState, orderScore });
+      }
+    }
   }
 
   candidates.sort((a, b) => b.orderScore - a.orderScore);
@@ -171,7 +178,7 @@ function alphabeta(
   ctx: SearchContext,
 ): number {
   ctx.nodes++;
-  if ((ctx.nodes & 63) === 0 && Date.now() >= ctx.deadline) {
+  if ((ctx.nodes & 31) === 0 && Date.now() >= ctx.deadline) {
     ctx.aborted = true;
     return evaluateState(state, perspective, ply);
   }

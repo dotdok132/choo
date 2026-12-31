@@ -89,4 +89,20 @@ describe('Choo bot', () => {
       expect(blackHasMateIn1).toBe(false);
     }
   });
+
+  it('returns legal moves on alternative board dimensions', () => {
+    const sizes: [number, number][] = [
+      [6, 6],
+      [10, 10],
+      [12, 12],
+      [6, 10],
+    ];
+    for (const [rows, cols] of sizes) {
+      const state = createInitialState(rows, cols);
+      const legal = getAllLegalMoves(state);
+      const move = chooseBotMove(state, 'medium');
+      expect(move).not.toBeNull();
+      expect(legal.some((m) => movesEqual(m, move!))).toBe(true);
+    }
+  });
 });
