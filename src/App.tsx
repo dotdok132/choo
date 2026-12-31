@@ -16,6 +16,7 @@ import {
   type PieceType,
   type PromotionType,
 } from './engine';
+import type { BotWorkerRequest, BotWorkerResponse } from './engine/bot.worker';
 import { Board, type MoveEffect } from './components/Board';
 import { ChessPiece } from './components/ChessPiece';
 import { PromotionDialog } from './components/PromotionDialog';
@@ -119,6 +120,8 @@ export function App() {
   const [moveEffect, setMoveEffect] = useState<MoveEffect | null>(null);
 
   const botTimerRef = useRef<number | null>(null);
+  const botWorkerRef = useRef<Worker | null>(null);
+  const botReqIdRef = useRef(0);
   const historyEndRef = useRef<HTMLDivElement>(null);
   const effectIdRef = useRef(0);
   const soundEnabledRef = useRef(soundEnabled);
@@ -129,12 +132,25 @@ export function App() {
   modeRef.current = mode;
   playerColorRef.current = playerColor;
 
+  useEffect(() => {
+    if (typeof Worker === 'undefined') return;
+    const worker = new Worker(new URL('./engine/bot.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    botWorkerRef.current = worker;
+    return () => {
+      worker.terminate();
+      botWorkerRef.current = null;
+    };
+  }, []);
+
   const currentState = history[history.length - 1];
   const botColor = oppositeColor(playerColor);
   const isHumanTurn =
     currentState.status === 'playing' && (mode === 'local' || currentState.turn === playerColor);
 
   const clearBotTimer = useCallback(() => {
+    botReqIdRef.current += 1;
     if (botTimerRef.current !== null) {
       window.clearTimeout(botTimerRef.current);
       botTimerRef.current = null;
@@ -210,7 +226,7 @@ export function App() {
     [currentState, triggerMoveFeedback],
   );
 
-  // Bot turn scheduler
+  // Bot turn scheduler (offloaded to Web Worker so animations stay smooth)
   useEffect(() => {
     if (
       mode !== 'bot' ||
@@ -223,19 +239,67 @@ export function App() {
 
     setBotThinking(true);
     const snapshot = currentState;
-    const timer = window.setTimeout(() => {
-      botTimerRef.current = null;
-      const move = chooseBotMove(snapshot, difficulty);
+    const lastRecord = snapshot.moveHistory[snapshot.moveHistory.length - 1];
+    const hadCapture = Boolean(
+      lastRecord && (lastRecord.enemyCaptures.length > 0 || lastRecord.selfCaptures.length > 0),
+    );
+    const minDelayMs = hadCapture ? 460 : 260;
+    const startedAt = performance.now();
+    const requestId = (botReqIdRef.current += 1);
+    let cancelled = false;
+
+    const applyBotChoice = (move: Move | null) => {
+      if (cancelled || botReqIdRef.current !== requestId) return;
       setBotThinking(false);
       if (move) {
         const next = applyMove(snapshot, move);
         setHistory((prev) => (prev[prev.length - 1] === snapshot ? [...prev, next] : prev));
         triggerMoveFeedback(snapshot, next);
       }
-    }, 260);
+    };
+
+    const worker = botWorkerRef.current;
+    if (worker) {
+      const handleMessage = (event: MessageEvent<BotWorkerResponse>) => {
+        if (event.data.requestId !== requestId || cancelled) return;
+        worker.removeEventListener('message', handleMessage);
+        const remaining = Math.max(0, minDelayMs - (performance.now() - startedAt));
+        if (remaining === 0) {
+          applyBotChoice(event.data.move);
+        } else {
+          const timer = window.setTimeout(() => {
+            botTimerRef.current = null;
+            applyBotChoice(event.data.move);
+          }, remaining);
+          botTimerRef.current = timer;
+        }
+      };
+
+      worker.addEventListener('message', handleMessage);
+      const payload: BotWorkerRequest = { requestId, state: snapshot, difficulty };
+      worker.postMessage(payload);
+
+      return () => {
+        cancelled = true;
+        botReqIdRef.current += 1;
+        worker.removeEventListener('message', handleMessage);
+        if (botTimerRef.current !== null) {
+          window.clearTimeout(botTimerRef.current);
+          botTimerRef.current = null;
+        }
+      };
+    }
+
+    const timer = window.setTimeout(() => {
+      botTimerRef.current = null;
+      const move = chooseBotMove(snapshot, difficulty);
+      applyBotChoice(move);
+    }, minDelayMs);
 
     botTimerRef.current = timer;
     return () => {
+      cancelled = true;
+      botReqIdRef.current += 1;
       window.clearTimeout(timer);
       if (botTimerRef.current === timer) {
         botTimerRef.current = null;
@@ -630,7 +694,10 @@ export function App() {
               <button
                 type="button"
                 className="btn btn--secondary"
-                onClick={() => setFlipped((f) => !f)}
+                onClick={() => {
+                  setMoveEffect(null);
+                  setFlipped((f) => !f);
+                }}
               >
                 Перевернуть
               </button>

@@ -80,43 +80,50 @@ export function Board({
   onSquareClick,
 }: BoardProps) {
   const [hoveredTargetKey, setHoveredTargetKey] = useState<string | null>(null);
-  const [activeEffect, setActiveEffect] = useState<MoveEffect | null>(null);
-  const [calloutText, setCalloutText] = useState<string | null>(null);
-  const [confettiId, setConfettiId] = useState<number | null>(null);
+  const [expiredEffectId, setExpiredEffectId] = useState(0);
+  const [expiredCalloutId, setExpiredCalloutId] = useState(0);
+  const [expiredConfettiId, setExpiredConfettiId] = useState(0);
+
+  const effectId = moveEffect?.id ?? 0;
+  const activeEffect = moveEffect !== null && effectId !== expiredEffectId ? moveEffect : null;
+  const isWinEffect =
+    moveEffect !== null &&
+    (moveEffect.outcome === 'white_wins' || moveEffect.outcome === 'black_wins');
+  const enemyCaptureCount = moveEffect ? moveEffect.record.enemyCaptures.length : 0;
+  const calloutText =
+    moveEffect !== null && effectId !== expiredCalloutId
+      ? isWinEffect
+        ? 'Король задушен!'
+        : enemyCaptureCount >= 2
+          ? enemyCaptureCount === 2
+            ? 'Двойное удушение! ×2'
+            : `Мега удушение! ×${enemyCaptureCount}`
+          : null
+      : null;
+  const showConfetti = moveEffect !== null && isWinEffect && effectId !== expiredConfettiId;
 
   useEffect(() => {
-    if (!moveEffect) {
-      setActiveEffect(null);
-      setCalloutText(null);
-      setConfettiId(null);
-      return;
-    }
+    if (!moveEffect) return;
 
-    setActiveEffect(moveEffect);
+    const currentId = moveEffect.id;
+    const isWin = moveEffect.outcome === 'white_wins' || moveEffect.outcome === 'black_wins';
+    const hasCallout = isWin || moveEffect.record.enemyCaptures.length >= 2;
+
     const activeTimer = window.setTimeout(() => {
-      setActiveEffect((curr) => (curr?.id === moveEffect.id ? null : curr));
+      setExpiredEffectId(currentId);
     }, 680);
 
-    const isWin = moveEffect.outcome === 'white_wins' || moveEffect.outcome === 'black_wins';
-    const enemyCount = moveEffect.record.enemyCaptures.length;
-    let calloutTimer: number | undefined;
-    let confettiTimer: number | undefined;
+    const calloutTimer = hasCallout
+      ? window.setTimeout(() => {
+          setExpiredCalloutId(currentId);
+        }, 1250)
+      : undefined;
 
-    if (isWin) {
-      setCalloutText('Король задушен!');
-      calloutTimer = window.setTimeout(() => setCalloutText(null), 1250);
-      setConfettiId(moveEffect.id);
-      confettiTimer = window.setTimeout(() => {
-        setConfettiId((curr) => (curr === moveEffect.id ? null : curr));
-      }, 2400);
-    } else if (enemyCount >= 2) {
-      setCalloutText(
-        enemyCount === 2 ? 'Двойное удушение! ×2' : `Мега удушение! ×${enemyCount}`,
-      );
-      calloutTimer = window.setTimeout(() => setCalloutText(null), 1250);
-    } else {
-      setCalloutText(null);
-    }
+    const confettiTimer = isWin
+      ? window.setTimeout(() => {
+          setExpiredConfettiId(currentId);
+        }, 2400)
+      : undefined;
 
     return () => {
       window.clearTimeout(activeTimer);
@@ -284,6 +291,7 @@ export function Board({
             const fileChar = String.fromCharCode('a'.charCodeAt(0) + c);
             const rankLabel = state.rows - r;
 
+            const isSelectable = interactive && Boolean(piece && piece.color === state.turn);
             const classNames = [
               'square',
               isLight ? 'square--light' : 'square--dark',
@@ -292,9 +300,8 @@ export function Board({
               kingInDanger ? 'square--king-danger' : '',
               isPreviewEnemy ? 'square--preview-capture' : '',
               isPreviewSelf ? 'square--preview-self' : '',
-              interactive && (isLegal || (piece && piece.color === state.turn))
-                ? 'square--interactive'
-                : '',
+              isSelectable ? 'square--selectable' : '',
+              isLegal || isSelectable ? 'square--interactive' : '',
             ]
               .filter(Boolean)
               .join(' ');
@@ -337,7 +344,7 @@ export function Board({
 
                 {piece && (
                   <span
-                    key={anim && activeEffect ? `piece-${activeEffect.id}-${key}` : 'piece'}
+                    key={`${piece.color}-${piece.type}`}
                     className={
                       anim ? `piece-slot piece-slot--${anim.kind}` : 'piece-slot'
                     }
@@ -439,8 +446,8 @@ export function Board({
         </div>
       )}
 
-      {confettiId !== null && (
-        <div key={`confetti-${confettiId}`} className="confetti-layer" aria-hidden="true">
+      {showConfetti && (
+        <div key={`confetti-${effectId}`} className="confetti-layer" aria-hidden="true">
           {CONFETTI_PIECES.map((spec, idx) => (
             <span
               key={idx}
