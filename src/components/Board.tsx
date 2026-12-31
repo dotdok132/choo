@@ -311,6 +311,7 @@ export function Board({
               piece ? `${piece.color === 'w' ? 'белая' : 'чёрная'} фигура` : 'пусто',
               lib ? `дыханий: ${libCount}` : '',
               willCaptureEnemy ? 'удушает фигуру соперника' : '',
+              willSelfCapture ? 'жертвует свою фигуру' : '',
             ]
               .filter(Boolean)
               .join(', ');
@@ -422,8 +423,13 @@ export function Board({
                   <span
                     className={[
                       'move-hint',
-                      willCaptureEnemy ? 'move-hint--capture' : '',
-                      !willCaptureEnemy && willSelfCapture ? 'move-hint--suicide' : '',
+                      willCaptureEnemy && willSelfCapture
+                        ? 'move-hint--trade'
+                        : willCaptureEnemy
+                          ? 'move-hint--capture'
+                          : willSelfCapture
+                            ? 'move-hint--suicide'
+                            : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}

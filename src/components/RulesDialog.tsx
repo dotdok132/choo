@@ -87,6 +87,13 @@ export function RulesDialog({ open, onClose }: RulesDialogProps) {
           <span className="liberty-badge liberty-badge--safe-zero legend-sample">0</span> заперт
           своими
         </span>
+        <span className="legend-item">
+          <span className="legend-ring legend-ring--capture" aria-hidden="true" /> удушение врага
+        </span>
+        <span className="legend-item">
+          <span className="legend-ring legend-ring--suicide" aria-hidden="true" /> жертва своей
+          фигуры
+        </span>
       </div>
       <form method="dialog" className="modal-footer">
         <button type="submit" value="ok" className="btn btn--primary" autoFocus>
