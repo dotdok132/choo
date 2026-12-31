@@ -1,13 +1,23 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   formatCoord,
   getLibertyInfo,
   previewMoveCaptures,
+  type CapturedPiece,
   type Coord,
   type GameState,
+  type GameStatus,
   type Move,
+  type MoveRecord,
 } from '../engine';
 import { ChessPiece } from './ChessPiece';
+
+export interface MoveEffect {
+  id: number;
+  record: MoveRecord;
+  rookMove?: { from: Coord; to: Coord };
+  outcome: GameStatus;
+}
 
 interface BoardProps {
   state: GameState;
@@ -16,8 +26,44 @@ interface BoardProps {
   selected: Coord | null;
   legalMoves: Move[];
   interactive: boolean;
+  moveEffect: MoveEffect | null;
   onSquareClick: (coord: Coord) => void;
 }
+
+interface PieceAnim {
+  dx: number;
+  dy: number;
+  kind: 'slide' | 'knight' | 'promote';
+}
+
+interface ConfettiSpec {
+  left: string;
+  delay: string;
+  duration: string;
+  rotation: string;
+  drift: string;
+  color: string;
+}
+
+const CONFETTI_COLORS = ['#d97706', '#c62828', '#e9d97f', '#5c8f4f', '#2563eb', '#f59e0b'];
+
+const CONFETTI_PIECES: ConfettiSpec[] = Array.from({ length: 26 }, (_, i) => {
+  const left = 4 + ((i * 37) % 92);
+  const delay = ((i * 7) % 10) * 0.055;
+  const duration = 1.75 + ((i * 11) % 6) * 0.1;
+  const rotation = (i % 2 === 0 ? 1 : -1) * (240 + ((i * 53) % 280));
+  const drift = (i % 2 === 0 ? 1 : -1) * (12 + ((i * 13) % 34));
+  return {
+    left: `${left}%`,
+    delay: `${delay.toFixed(2)}s`,
+    duration: `${duration.toFixed(2)}s`,
+    rotation: `${rotation}deg`,
+    drift: `${drift}px`,
+    color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+  };
+});
+
+const SPARK_ANGLES = [0, 60, 120, 180, 240, 300] as const;
 
 function coordKey(c: Coord): string {
   return `${c.row},${c.col}`;
@@ -30,9 +76,113 @@ export function Board({
   selected,
   legalMoves,
   interactive,
+  moveEffect,
   onSquareClick,
 }: BoardProps) {
   const [hoveredTargetKey, setHoveredTargetKey] = useState<string | null>(null);
+  const [activeEffect, setActiveEffect] = useState<MoveEffect | null>(null);
+  const [calloutText, setCalloutText] = useState<string | null>(null);
+  const [confettiId, setConfettiId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!moveEffect) {
+      setActiveEffect(null);
+      setCalloutText(null);
+      setConfettiId(null);
+      return;
+    }
+
+    setActiveEffect(moveEffect);
+    const activeTimer = window.setTimeout(() => {
+      setActiveEffect((curr) => (curr?.id === moveEffect.id ? null : curr));
+    }, 680);
+
+    const isWin = moveEffect.outcome === 'white_wins' || moveEffect.outcome === 'black_wins';
+    const enemyCount = moveEffect.record.enemyCaptures.length;
+    let calloutTimer: number | undefined;
+    let confettiTimer: number | undefined;
+
+    if (isWin) {
+      setCalloutText('Король задушен!');
+      calloutTimer = window.setTimeout(() => setCalloutText(null), 1250);
+      setConfettiId(moveEffect.id);
+      confettiTimer = window.setTimeout(() => {
+        setConfettiId((curr) => (curr === moveEffect.id ? null : curr));
+      }, 2400);
+    } else if (enemyCount >= 2) {
+      setCalloutText(
+        enemyCount === 2 ? 'Двойное удушение! ×2' : `Мега удушение! ×${enemyCount}`,
+      );
+      calloutTimer = window.setTimeout(() => setCalloutText(null), 1250);
+    } else {
+      setCalloutText(null);
+    }
+
+    return () => {
+      window.clearTimeout(activeTimer);
+      if (calloutTimer !== undefined) window.clearTimeout(calloutTimer);
+      if (confettiTimer !== undefined) window.clearTimeout(confettiTimer);
+    };
+  }, [moveEffect]);
+
+  const pieceAnims = useMemo(() => {
+    const map = new Map<string, PieceAnim>();
+    if (!activeEffect) return map;
+
+    const toVisual = (coord: Coord) => ({
+      row: flipped ? state.rows - 1 - coord.row : coord.row,
+      col: flipped ? state.cols - 1 - coord.col : coord.col,
+    });
+
+    const { move, piece } = activeEffect.record;
+    const fromV = toVisual(move.from);
+    const toV = toVisual(move.to);
+    map.set(coordKey(move.to), {
+      dx: fromV.col - toV.col,
+      dy: fromV.row - toV.row,
+      kind: move.promotion ? 'promote' : piece === 'n' ? 'knight' : 'slide',
+    });
+
+    if (activeEffect.rookMove) {
+      const rFromV = toVisual(activeEffect.rookMove.from);
+      const rToV = toVisual(activeEffect.rookMove.to);
+      map.set(coordKey(activeEffect.rookMove.to), {
+        dx: rFromV.col - rToV.col,
+        dy: rFromV.row - rToV.row,
+        kind: 'slide',
+      });
+    }
+
+    return map;
+  }, [activeEffect, flipped, state.rows, state.cols]);
+
+  const captureBursts = useMemo(() => {
+    const map = new Map<string, CapturedPiece>();
+    if (!activeEffect) return map;
+    for (const cap of [
+      ...activeEffect.record.enemyCaptures,
+      ...activeEffect.record.selfCaptures,
+    ]) {
+      map.set(coordKey(cap.at), cap);
+    }
+    return map;
+  }, [activeEffect]);
+
+  const shakeClass = useMemo(() => {
+    if (!activeEffect) return '';
+    const allCaps = [
+      ...activeEffect.record.enemyCaptures,
+      ...activeEffect.record.selfCaptures,
+    ];
+    if (allCaps.length === 0) return '';
+    const isHeavy =
+      activeEffect.outcome === 'white_wins' ||
+      activeEffect.outcome === 'black_wins' ||
+      activeEffect.record.enemyCaptures.length >= 2 ||
+      allCaps.some((cap) => cap.type === 'q');
+    const parity = activeEffect.id % 2 === 0 ? 'a' : 'b';
+    return isHeavy ? `board-frame--shake-heavy-${parity}` : `board-frame--shake-${parity}`;
+  }, [activeEffect]);
 
   const rowIndices = useMemo(
     () =>
@@ -84,7 +234,7 @@ export function Board({
 
   return (
     <div
-      className="board-frame"
+      className={shakeClass ? `board-frame ${shakeClass}` : 'board-frame'}
       style={{ '--board-cols': state.cols, '--board-rows': state.rows } as CSSProperties}
     >
       <div
@@ -118,6 +268,16 @@ export function Board({
             const libDanger = lib ? lib.inAtari && lib.enemyNeighbors.length > 0 : false;
             const libAtari = lib ? lib.inAtari && lib.enemyNeighbors.length === 0 : false;
             const libBoxedSafe = lib ? libCount === 0 && lib.enemyNeighbors.length === 0 : false;
+            const kingInDanger =
+              piece?.type === 'k'
+                ? (() => {
+                    const kLib = lib ?? getLibertyInfo(state.board, r, c);
+                    return kLib ? kLib.inAtari && kLib.enemyNeighbors.length > 0 : false;
+                  })()
+                : false;
+
+            const anim = pieceAnims.get(key);
+            const burst = captureBursts.get(key);
 
             const showRankLabel = visualCol === 0;
             const showFileLabel = visualRow === state.rows - 1;
@@ -129,6 +289,7 @@ export function Board({
               isLight ? 'square--light' : 'square--dark',
               isLastMove ? 'square--last' : '',
               isSelected ? 'square--selected' : '',
+              kingInDanger ? 'square--king-danger' : '',
               isPreviewEnemy ? 'square--preview-capture' : '',
               isPreviewSelf ? 'square--preview-self' : '',
               interactive && (isLegal || (piece && piece.color === state.turn))
@@ -175,7 +336,56 @@ export function Board({
                 )}
 
                 {piece && (
-                  <ChessPiece color={piece.color} type={piece.type} className="square-piece" />
+                  <span
+                    key={anim && activeEffect ? `piece-${activeEffect.id}-${key}` : 'piece'}
+                    className={
+                      anim ? `piece-slot piece-slot--${anim.kind}` : 'piece-slot'
+                    }
+                    style={
+                      anim
+                        ? ({
+                            '--move-dx': anim.dx,
+                            '--move-dy': anim.dy,
+                          } as CSSProperties)
+                        : undefined
+                    }
+                  >
+                    <ChessPiece color={piece.color} type={piece.type} className="square-piece" />
+                  </span>
+                )}
+
+                {burst && activeEffect && (
+                  <span
+                    key={`burst-${activeEffect.id}-${key}`}
+                    className={[
+                      'capture-burst',
+                      burst.type === 'k'
+                        ? 'capture-burst--king'
+                        : burst.selfCaptured
+                          ? 'capture-burst--self'
+                          : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    aria-hidden="true"
+                  >
+                    <span className="capture-ring" />
+                    <ChessPiece
+                      color={burst.color}
+                      type={burst.type}
+                      className="capture-ghost-piece"
+                    />
+                    {SPARK_ANGLES.map((angle) => (
+                      <span
+                        key={angle}
+                        className="capture-spark"
+                        style={{ '--spark-angle': `${angle}deg` } as CSSProperties}
+                      />
+                    ))}
+                    <span className="capture-float">
+                      {burst.type === 'k' ? 'МАТ!' : burst.selfCaptured ? '−1' : '×'}
+                    </span>
+                  </span>
                 )}
 
                 {lib && (
@@ -218,6 +428,37 @@ export function Board({
           }),
         )}
       </div>
+
+      {calloutText && (
+        <div
+          key={`callout-${moveEffect?.id ?? 0}`}
+          className="board-callout"
+          aria-hidden="true"
+        >
+          {calloutText}
+        </div>
+      )}
+
+      {confettiId !== null && (
+        <div key={`confetti-${confettiId}`} className="confetti-layer" aria-hidden="true">
+          {CONFETTI_PIECES.map((spec, idx) => (
+            <span
+              key={idx}
+              className="confetti-piece"
+              style={
+                {
+                  '--cx': spec.left,
+                  '--cdelay': spec.delay,
+                  '--cdur': spec.duration,
+                  '--crot': spec.rotation,
+                  '--cdrift': spec.drift,
+                  '--ccolor': spec.color,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

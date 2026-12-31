@@ -3,8 +3,11 @@ import {
   applyMove,
   chooseBotMove,
   createInitialState,
+  findKing,
   getLegalMovesForSquare,
+  getLibertyInfo,
   oppositeColor,
+  type Board as BoardGrid,
   type BotDifficulty,
   type Color,
   type Coord,
@@ -13,10 +16,22 @@ import {
   type PieceType,
   type PromotionType,
 } from './engine';
-import { Board } from './components/Board';
+import { Board, type MoveEffect } from './components/Board';
 import { ChessPiece } from './components/ChessPiece';
 import { PromotionDialog } from './components/PromotionDialog';
 import { RulesDialog } from './components/RulesDialog';
+import {
+  playAtariSound,
+  playCaptureSound,
+  playCastleSound,
+  playDrawSound,
+  playLoseSound,
+  playMoveSound,
+  playPromoteSound,
+  playSelectSound,
+  playUndoSound,
+  playWinSound,
+} from './utils/sound';
 
 type GameMode = 'bot' | 'local';
 
@@ -36,6 +51,28 @@ const DIMENSION_OPTIONS = [5, 6, 7, 8, 9, 10, 11, 12] as const;
 
 function clampDimension(value: number): number {
   return Math.min(12, Math.max(5, Math.round(value)));
+}
+
+function computeCastlingRookMove(
+  prevBoard: BoardGrid,
+  move: Move,
+): { from: Coord; to: Coord } | undefined {
+  if (!move.castling) return undefined;
+  const step = move.castling === 'kingside' ? 1 : -1;
+  const row = prevBoard[move.from.row];
+  for (let c = move.from.col + step; c >= 0 && c < row.length; c += step) {
+    const cell = row[c];
+    if (!cell) continue;
+    if (cell.type === 'r') {
+      const rookToCol = move.castling === 'kingside' ? move.to.col - 1 : move.to.col + 1;
+      return {
+        from: { row: move.from.row, col: c },
+        to: { row: move.from.row, col: rookToCol },
+      };
+    }
+    return undefined;
+  }
+  return undefined;
 }
 
 const PIECE_ORDER: Record<PieceType, number> = {
@@ -74,13 +111,23 @@ export function App() {
   const [difficulty, setDifficulty] = useState<BotDifficulty>('medium');
   const [flipped, setFlipped] = useState(false);
   const [showLiberties, setShowLiberties] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [selected, setSelected] = useState<Coord | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<Move[] | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [botThinking, setBotThinking] = useState(false);
+  const [moveEffect, setMoveEffect] = useState<MoveEffect | null>(null);
 
   const botTimerRef = useRef<number | null>(null);
   const historyEndRef = useRef<HTMLDivElement>(null);
+  const effectIdRef = useRef(0);
+  const soundEnabledRef = useRef(soundEnabled);
+  const modeRef = useRef(mode);
+  const playerColorRef = useRef(playerColor);
+
+  soundEnabledRef.current = soundEnabled;
+  modeRef.current = mode;
+  playerColorRef.current = playerColor;
 
   const currentState = history[history.length - 1];
   const botColor = oppositeColor(playerColor);
@@ -100,15 +147,68 @@ export function App() {
     return getLegalMovesForSquare(currentState, selected.row, selected.col);
   }, [currentState, selected, isHumanTurn]);
 
-  const commitMove = useCallback((move: Move) => {
-    setHistory((prev) => {
-      const latest = prev[prev.length - 1];
-      const next = applyMove(latest, move);
-      return [...prev, next];
+  const triggerMoveFeedback = useCallback((prevState: GameState, nextState: GameState) => {
+    const record = nextState.moveHistory[nextState.moveHistory.length - 1];
+    if (!record) return;
+
+    const rookMove = computeCastlingRookMove(prevState.board, record.move);
+    effectIdRef.current += 1;
+    setMoveEffect({
+      id: effectIdRef.current,
+      record,
+      rookMove,
+      outcome: nextState.status,
     });
-    setSelected(null);
-    setPendingPromotion(null);
+
+    if (!soundEnabledRef.current) return;
+
+    if (record.move.castling) {
+      playCastleSound();
+    } else if (record.move.promotion) {
+      playPromoteSound();
+    } else {
+      playMoveSound(record.piece === 'n');
+    }
+
+    if (record.enemyCaptures.length > 0) {
+      playCaptureSound(record.enemyCaptures.length, false);
+    } else if (record.selfCaptures.length > 0) {
+      playCaptureSound(record.selfCaptures.length, true);
+    }
+
+    if (nextState.status === 'white_wins' || nextState.status === 'black_wins') {
+      const winner: Color = nextState.status === 'white_wins' ? 'w' : 'b';
+      const humanWon = modeRef.current === 'local' || winner === playerColorRef.current;
+      if (humanWon) {
+        playWinSound(0.12);
+      } else {
+        playLoseSound(0.12);
+      }
+    } else if (nextState.status === 'draw') {
+      playDrawSound(0.1);
+    } else {
+      const anyKingInDanger = (['w', 'b'] as const).some((c) => {
+        const kingCoord = findKing(nextState.board, c);
+        if (!kingCoord) return false;
+        const info = getLibertyInfo(nextState.board, kingCoord.row, kingCoord.col);
+        return Boolean(info && info.inAtari && info.enemyNeighbors.length > 0);
+      });
+      if (anyKingInDanger) {
+        playAtariSound(0.09);
+      }
+    }
   }, []);
+
+  const commitMove = useCallback(
+    (move: Move) => {
+      const next = applyMove(currentState, move);
+      setHistory((prev) => (prev[prev.length - 1] === currentState ? [...prev, next] : prev));
+      triggerMoveFeedback(currentState, next);
+      setSelected(null);
+      setPendingPromotion(null);
+    },
+    [currentState, triggerMoveFeedback],
+  );
 
   // Bot turn scheduler
   useEffect(() => {
@@ -128,13 +228,11 @@ export function App() {
       const move = chooseBotMove(snapshot, difficulty);
       setBotThinking(false);
       if (move) {
-        setHistory((prev) => {
-          const latest = prev[prev.length - 1];
-          if (latest !== snapshot) return prev;
-          return [...prev, applyMove(latest, move)];
-        });
+        const next = applyMove(snapshot, move);
+        setHistory((prev) => (prev[prev.length - 1] === snapshot ? [...prev, next] : prev));
+        triggerMoveFeedback(snapshot, next);
       }
-    }, 150);
+    }, 260);
 
     botTimerRef.current = timer;
     return () => {
@@ -143,7 +241,7 @@ export function App() {
         botTimerRef.current = null;
       }
     };
-  }, [mode, currentState, botColor, difficulty]);
+  }, [mode, currentState, botColor, difficulty, triggerMoveFeedback]);
 
   // Auto-scroll move history to latest move
   useEffect(() => {
@@ -157,6 +255,7 @@ export function App() {
       setHistory([createInitialState(target.rows, target.cols)]);
       setSelected(null);
       setPendingPromotion(null);
+      setMoveEffect(null);
       if (typeof options?.flip === 'boolean') {
         setFlipped(options.flip);
       }
@@ -198,6 +297,10 @@ export function App() {
     clearBotTimer();
     setSelected(null);
     setPendingPromotion(null);
+    setMoveEffect(null);
+    if (soundEnabled && history.length > 1) {
+      playUndoSound();
+    }
     setHistory((prev) => {
       if (prev.length <= 1) return prev;
       if (mode === 'bot' && prev.length >= 3 && prev[prev.length - 1].turn === playerColor) {
@@ -229,6 +332,9 @@ export function App() {
         setSelected(null);
       } else {
         setSelected(coord);
+        if (soundEnabled) {
+          playSelectSound();
+        }
       }
     } else {
       setSelected(null);
@@ -291,7 +397,11 @@ export function App() {
 
       <main className="game-layout">
         <section className="board-column" aria-label="Игровая доска">
-          <div className={`status-banner ${statusTone}`} role="status" aria-live="polite">
+          <div
+            className={`status-banner ${statusTone} ${botThinking ? 'status-banner--thinking' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
             <span
               className={`turn-dot ${
                 currentState.turn === 'w' ? 'turn-dot--white' : 'turn-dot--black'
@@ -308,6 +418,7 @@ export function App() {
             selected={selected}
             legalMoves={legalMoves}
             interactive={isHumanTurn}
+            moveEffect={moveEffect}
             onSquareClick={handleSquareClick}
           />
 
@@ -496,6 +607,15 @@ export function App() {
                 onChange={(e) => setShowLiberties(e.target.checked)}
               />
               <span>Показывать дыхания</span>
+            </label>
+
+            <label className="toggle-row">
+              <input
+                type="checkbox"
+                checked={soundEnabled}
+                onChange={(e) => setSoundEnabled(e.target.checked)}
+              />
+              <span>Звук</span>
             </label>
 
             <div className="action-buttons">
